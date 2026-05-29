@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../services/llm_service.dart';
+import '../services/settings_repository.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -22,18 +22,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _load() async {
-    final llm = context.read<LlmService>();
-    _keyCtl.text = await llm.getApiKey() ?? '';
-    _modelCtl.text = await llm.getModel();
+    final settings = context.read<SettingsRepository>();
+    _keyCtl.text = await settings.getApiKey() ?? '';
+    _modelCtl.text = await settings.getModel();
     if (mounted) setState(() => _loading = false);
   }
 
   Future<void> _save() async {
-    final llm = context.read<LlmService>();
-    await llm.setApiKey(_keyCtl.text);
-    await llm.setModel(
-      _modelCtl.text.trim().isEmpty ? 'glm-4-plus' : _modelCtl.text,
-    );
+    final settings = context.read<SettingsRepository>();
+    await settings.setApiKey(_keyCtl.text);
+    await settings.setModel(_modelCtl.text);
     if (!mounted) return;
     ScaffoldMessenger.of(
       context,

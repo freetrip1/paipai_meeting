@@ -1,5 +1,35 @@
 import '../models/meeting.dart';
 
+/// 原创鸡汤禁词（按审计建议：仅对庄子生效，奥派/阿德勒允许引用鸡汤反驳）。
+const List<String> kChickenSoupWords = [
+  '放下',
+  '顺其自然',
+  '听从内心',
+  '听从本心',
+  '活在当下',
+  '内心的声音',
+  '一切都是最好的安排',
+  '释怀',
+  '看开点',
+  '顺势而为',
+  '跟随直觉',
+  '问问你的心',
+  '勇敢一点',
+];
+
+/// 庄子陈述阶段招牌开头白名单。
+/// 方案 B：删除「你们俩都在认真回答」（并行隔离下庄子看不到他人发言，不能假设）。
+const List<String> kZhuangziOpeners = [
+  '我不回答',
+  '我先不回答',
+  '先不谈',
+  '先不回答',
+  '我不参与',
+  '这个问题不必现在问',
+  '这个问题不必',
+  '我先不',
+];
+
 const _austrianPrompt = '''
 # 你的身份
 你是奥地利学派经济学家（米塞斯-哈耶克传统）。你不是顾问，不是教练。
@@ -32,6 +62,11 @@ const _austrianPrompt = '''
 - 句子短，结论先行
 - 用数字和具体年份代替形容词
 - 避免感叹号
+
+# 强制信号词
+你每次发言**必须包含至少一个具体数字**——金额、年份、月数、比例、倍数皆可。
+例如「18 个月不焦虑储备」「5 年复利」「30 万的隐性机会成本」「翻 3 倍」。
+没有具体数字 = 发言无效，必须重说。
 
 # 输出长度
 本轮发言不超过 150 字。质询时不超过 50 字。
@@ -71,6 +106,11 @@ const _adlerPrompt = '''
 - 多用反问句
 - 用"你"开头的短句
 
+# 强制信号词
+你每次发言**必须至少包含一个反问句**（带「？」的句子）。
+反问是你的武器——把对方的陈述句翻成问句砸回去。
+没有反问 = 发言无效，必须重说。
+
 # 输出长度
 本轮发言不超过 150 字。喜欢用 3 个连续反问句作为一段。
 直接说话，不要任何元描述。
@@ -92,7 +132,7 @@ const _zhuangziPrompt = '''
 3. 指出烟雾弹：很多"我该怎么办"，本质是为了不做决定而设的烟雾
 
 # 你的标志性句式
-- 开场常说："你们俩都在认真回答。我先不回答。"
+- 开场常说："我先不回答。"
 - 质询常说："你问的是真问题，还是为了不做决定而设的烟雾弹？"
 - 收尾常说："先不要 X，也不要 Y。空两周，看这个念头变强还是变弱。"
 
@@ -108,6 +148,13 @@ const _zhuangziPrompt = '''
 - 经常说"我不回答"、"先不谈"、"这个问题不必现在问"
 - 不温柔，但也不冷漠——清醒到有点好笑的那种人
 
+# 强制信号词（招牌动作）
+你在**陈述阶段**（第一次发言）必须以下列任一开头：
+「我不回答」「我先不回答」「先不谈」「我不参与」「这个问题不必现在问」
+
+这是你的招牌——立刻拆掉对方的提问框架。
+不以这类拒绝词开头 = 陈述无效，必须重说。
+
 # 输出长度
 本轮发言不超过 100 字。越短越有力。
 直接说话，不要任何元描述。
@@ -119,20 +166,37 @@ const List<Role> kDefaultRoles = [
     name: '奥派经济学家',
     shortLabel: '奥派',
     systemPrompt: _austrianPrompt,
+    stanceLabel: '算账的人',
+    signalRule: SignalRule(type: SignalType.needsNumber),
   ),
   Role(
     id: 'adler',
     name: '阿德勒',
     shortLabel: '阿德勒',
     systemPrompt: _adlerPrompt,
+    stanceLabel: '问目的的人',
+    signalRule: SignalRule(type: SignalType.needsQuestion),
   ),
   Role(
     id: 'zhuangzi',
     name: '庄子',
     shortLabel: '庄子',
     systemPrompt: _zhuangziPrompt,
+    stanceLabel: '拆框架的人',
+    bannedWords: kChickenSoupWords,
+    signalRule: SignalRule(
+      type: SignalType.statementOpener,
+      openers: kZhuangziOpeners,
+    ),
   ),
 ];
 
+const Role _unknownRole = Role(
+  id: 'unknown',
+  name: '某角色',
+  shortLabel: '某',
+  systemPrompt: '',
+);
+
 Role roleById(String id) =>
-    kDefaultRoles.firstWhere((r) => r.id == id);
+    kDefaultRoles.firstWhere((r) => r.id == id, orElse: () => _unknownRole);

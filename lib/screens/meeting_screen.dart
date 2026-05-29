@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../controllers/meeting_controller.dart';
 import '../models/meeting.dart';
 import '../prompts/roles.dart';
+import '../theme/app_theme.dart';
 import '../utils/role_visual.dart';
 
 class MeetingScreen extends StatefulWidget {
@@ -75,9 +77,15 @@ class _MeetingScreenState extends State<MeetingScreen> {
                   padding: const EdgeInsets.all(16),
                   children: [
                     ...ctrl.messages.map((m) => _MessageView(message: m)),
-                    if (ctrl.isBusy) const _BusyIndicator(),
+                    if (ctrl.isBusy) _BusyIndicator(stage: ctrl.stage),
                     if (ctrl.decisionCard != null)
-                      _DecisionCardView(card: ctrl.decisionCard!),
+                      _DecisionCardView(
+                        card: ctrl.decisionCard!,
+                        failed: ctrl.decisionCardFailed,
+                        busy: ctrl.isBusy,
+                        onToggleAction: ctrl.toggleActionDone,
+                        onRegenerate: ctrl.regenerateDecisionCard,
+                      ),
                     if (ctrl.stage == MeetingStage.error)
                       _ErrorBox(message: ctrl.errorMessage ?? '出错了'),
                     const SizedBox(height: 16),
@@ -121,37 +129,35 @@ class _StageBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final idx = _order.indexOf(stage);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      color: Colors.grey.shade100,
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      color: cs.surfaceContainerHighest,
       child: Row(
         children: [
           for (var i = 0; i < _order.length; i++) ...[
             Container(
-              width: 8,
-              height: 8,
+              width: 9,
+              height: 9,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: i <= idx && idx >= 0
-                    ? Theme.of(context).colorScheme.primary
-                    : Colors.grey.shade400,
+                color: (idx >= 0 && i <= idx) ? cs.primary : cs.outlineVariant,
               ),
             ),
             if (i < _order.length - 1)
               Expanded(
                 child: Container(
                   height: 2,
-                  color: i < idx
-                      ? Theme.of(context).colorScheme.primary
-                      : Colors.grey.shade300,
+                  margin: const EdgeInsets.symmetric(horizontal: 2),
+                  color: (idx >= 0 && i < idx) ? cs.primary : cs.outlineVariant,
                 ),
               ),
           ],
           const SizedBox(width: 12),
           Text(
             _labels[stage] ?? '',
-            style: const TextStyle(fontSize: 12, color: Colors.black54),
+            style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
           ),
         ],
       ),
@@ -165,35 +171,49 @@ class _MessageView extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     if (message.kind == MessageKind.userInput) {
       return _UserBubble(content: message.content);
     }
     final role = roleById(message.roleId);
-    final color = colorForRole(role.id);
+    final v = roleVisual(context, message.roleId);
+
     String? badge;
-    if (message.kind == MessageKind.challenge && message.targetRoleId != null) {
-      badge = '反驳 → ${roleById(message.targetRoleId!).shortLabel}';
-    } else if (message.kind == MessageKind.challengeReply) {
-      badge = '回应';
-    } else if (message.kind == MessageKind.finalAction) {
-      badge = '下一步';
-    } else if (message.kind == MessageKind.roleReplyToUser) {
-      badge = '回应你';
+    switch (message.kind) {
+      case MessageKind.challenge:
+        if (message.targetRoleId != null) {
+          badge = '反驳 → ${roleById(message.targetRoleId!).shortLabel}';
+        }
+        break;
+      case MessageKind.challengeReply:
+        badge = '回应';
+        break;
+      case MessageKind.finalAction:
+        badge = '下一步';
+        break;
+      case MessageKind.roleReplyToUser:
+        badge = '回应你';
+        break;
+      default:
+        badge = null;
     }
+
+    final isAction = message.kind == MessageKind.finalAction;
+    final bubbleColor = message.degraded
+        ? cs.surfaceContainerHigh
+        : (isAction ? cs.secondaryContainer : cs.surfaceContainerHighest);
+
     return Padding(
       padding: const EdgeInsets.only(bottom: 14),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           CircleAvatar(
-            backgroundColor: color,
+            backgroundColor: v.accent,
             radius: 18,
             child: Text(
               role.shortLabel.characters.first,
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.w700,
-              ),
+              style: TextStyle(color: v.onAccent, fontWeight: FontWeight.w700),
             ),
           ),
           const SizedBox(width: 10),
@@ -218,12 +238,12 @@ class _MessageView extends StatelessWidget {
                           vertical: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: color.withOpacity(0.12),
-                          borderRadius: BorderRadius.circular(4),
+                          color: v.accent.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(kRadiusChip),
                         ),
                         child: Text(
                           badge,
-                          style: TextStyle(fontSize: 10, color: color),
+                          style: TextStyle(fontSize: 10, color: v.accent),
                         ),
                       ),
                     ],
@@ -231,19 +251,22 @@ class _MessageView extends StatelessWidget {
                 ),
                 const SizedBox(height: 4),
                 Container(
+                  width: double.infinity,
                   padding: const EdgeInsets.all(12),
                   decoration: BoxDecoration(
-                    color: message.kind == MessageKind.finalAction
-                        ? color.withOpacity(0.08)
-                        : Colors.grey.shade100,
-                    borderRadius: BorderRadius.circular(10),
-                    border: message.kind == MessageKind.finalAction
-                        ? Border.all(color: color.withOpacity(0.3))
-                        : null,
+                    color: bubbleColor,
+                    borderRadius: BorderRadius.circular(kRadiusBubble),
                   ),
                   child: Text(
                     message.content,
-                    style: const TextStyle(fontSize: 15, height: 1.5),
+                    style: TextStyle(
+                      fontSize: 15,
+                      height: 1.5,
+                      fontStyle: message.degraded
+                          ? FontStyle.italic
+                          : FontStyle.normal,
+                      color: message.degraded ? cs.onSurfaceVariant : null,
+                    ),
                   ),
                 ),
               ],
@@ -260,36 +283,63 @@ class _UserBubble extends StatelessWidget {
   const _UserBubble({required this.content});
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 14, left: 48),
       child: Container(
+        width: double.infinity,
         padding: const EdgeInsets.all(12),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.primary.withOpacity(0.1),
-          borderRadius: BorderRadius.circular(10),
+          color: cs.primaryContainer,
+          borderRadius: BorderRadius.circular(kRadiusBubble),
         ),
-        child: Text(content, style: const TextStyle(fontSize: 15, height: 1.5)),
+        child: Text(
+          content,
+          style: TextStyle(
+            fontSize: 15,
+            height: 1.5,
+            color: cs.onPrimaryContainer,
+          ),
+        ),
       ),
     );
   }
 }
 
 class _BusyIndicator extends StatelessWidget {
-  const _BusyIndicator();
+  final MeetingStage stage;
+  const _BusyIndicator({required this.stage});
+
+  String get _text {
+    switch (stage) {
+      case MeetingStage.statements:
+        return '三人正在各自思考…';
+      case MeetingStage.challenges:
+        return '他们开始互相质询…';
+      case MeetingStage.actions:
+        return '正在给你具体行动…';
+      case MeetingStage.decisionCard:
+        return '正在生成决策卡片…';
+      default:
+        return '正在生成…';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 24),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.center,
-        children: const [
-          SizedBox(
+        children: [
+          const SizedBox(
             width: 14,
             height: 14,
             child: CircularProgressIndicator(strokeWidth: 2),
           ),
-          SizedBox(width: 10),
-          Text('正在生成…', style: TextStyle(color: Colors.grey)),
+          const SizedBox(width: 10),
+          Text(_text, style: TextStyle(color: cs.onSurfaceVariant)),
         ],
       ),
     );
@@ -303,22 +353,23 @@ class _UserInputBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return SafeArea(
       top: false,
       child: Container(
         padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
         decoration: BoxDecoration(
-          color: Colors.white,
-          border: Border(top: BorderSide(color: Colors.grey.shade200)),
+          color: cs.surface,
+          border: Border(top: BorderSide(color: cs.outlineVariant)),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Padding(
-              padding: EdgeInsets.only(left: 4, bottom: 6),
+            Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 6),
               child: Text(
-                '你可以追问、反驳、或补充背景。发完之后他们会各给一个具体动作 + 决策卡片',
-                style: TextStyle(color: Colors.grey, fontSize: 11),
+                '你可以追问、反驳或补充背景。发完之后他们会各给一个具体动作 + 决策卡片',
+                style: TextStyle(color: cs.onSurfaceVariant, fontSize: 11),
               ),
             ),
             Row(
@@ -330,12 +381,12 @@ class _UserInputBar extends StatelessWidget {
                     maxLines: 4,
                     decoration: InputDecoration(
                       hintText: '说点什么…',
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(20),
-                      ),
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 14,
                         vertical: 10,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(24),
                       ),
                     ),
                   ),
@@ -356,102 +407,182 @@ class _UserInputBar extends StatelessWidget {
 
 class _DecisionCardView extends StatelessWidget {
   final DecisionCard card;
-  const _DecisionCardView({required this.card});
+  final bool failed;
+  final bool busy;
+  final VoidCallback onToggleAction;
+  final Future<void> Function() onRegenerate;
+
+  const _DecisionCardView({
+    required this.card,
+    required this.failed,
+    required this.busy,
+    required this.onToggleAction,
+    required this.onRegenerate,
+  });
+
+  String _asText() {
+    final b = StringBuffer()
+      ..writeln('【决策卡片】')
+      ..writeln('\n你该先想清楚的 3 个问题：');
+    for (final q in card.questions) {
+      b.writeln('· $q');
+    }
+    b.writeln('\n三条可能路径：');
+    for (final p in card.paths) {
+      b.writeln('· ${p.label}　${p.condition}');
+    }
+    b.writeln('\n今晚能做的一件事：\n${card.oneAction}');
+    return b.toString();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final primary = Theme.of(context).colorScheme.primary;
+    final cs = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.only(top: 12),
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(18),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: primary.withOpacity(0.3)),
-        boxShadow: [
-          BoxShadow(
-            color: primary.withOpacity(0.06),
-            blurRadius: 16,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        color: cs.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(kRadiusCard),
+        border: Border.all(color: cs.primary.withValues(alpha: 0.35)),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(
             children: [
-              Icon(Icons.assignment_turned_in, color: primary, size: 20),
+              Icon(Icons.assignment_turned_in, color: cs.primary, size: 20),
               const SizedBox(width: 6),
-              const Text(
-                '决策卡片',
-                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              Text('决策卡片', style: Theme.of(context).textTheme.titleMedium),
+              const Spacer(),
+              IconButton(
+                tooltip: '复制',
+                visualDensity: VisualDensity.compact,
+                icon: const Icon(Icons.copy, size: 18),
+                onPressed: () {
+                  Clipboard.setData(ClipboardData(text: _asText()));
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('已复制决策卡片')),
+                  );
+                },
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          const Text(
-            '🎯 你该先想清楚的 3 个问题',
-            style: TextStyle(fontWeight: FontWeight.w600),
-          ),
+          if (failed)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '这张卡是从发言里临时拼的，模型没能正常生成。',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: cs.error,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: busy ? null : () => onRegenerate(),
+                    child: const Text('重新生成'),
+                  ),
+                ],
+              ),
+            ),
+          const SizedBox(height: 12),
+          _section(context, '🎯 你该先想清楚的 3 个问题'),
           const SizedBox(height: 6),
           for (final q in card.questions)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
-              child: Text('· $q'),
+              child: Text('· $q', style: const TextStyle(height: 1.5)),
             ),
           const SizedBox(height: 14),
-          const Text(
-            '🛤 三条可能路径',
-            style: TextStyle(fontWeight: FontWeight.w600),
-          ),
+          _section(context, '🛤 三条可能路径'),
           const SizedBox(height: 6),
           for (final p in card.paths)
             Padding(
               padding: const EdgeInsets.only(bottom: 4),
               child: RichText(
                 text: TextSpan(
-                  style: const TextStyle(color: Colors.black, fontSize: 14),
+                  style: DefaultTextStyle.of(context).style.copyWith(
+                        fontSize: 14,
+                        height: 1.5,
+                      ),
                   children: [
                     TextSpan(
                       text: '· ${p.label}',
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                     TextSpan(
-                      text: '   ${p.condition}',
-                      style: const TextStyle(color: Colors.grey),
+                      text: '　${p.condition}',
+                      style: TextStyle(color: cs.onSurfaceVariant),
                     ),
                   ],
                 ),
               ),
             ),
-          const SizedBox(height: 14),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: primary.withOpacity(0.06),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('✅ ', style: TextStyle(fontSize: 16)),
-                Expanded(
-                  child: Text(
-                    card.oneAction,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      height: 1.5,
+          const SizedBox(height: 16),
+          InkWell(
+            onTap: onToggleAction,
+            borderRadius: BorderRadius.circular(kRadiusBubble),
+            child: Container(
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: cs.primaryContainer,
+                borderRadius: BorderRadius.circular(kRadiusBubble),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    card.actionDone
+                        ? Icons.check_circle
+                        : Icons.radio_button_unchecked,
+                    color: cs.primary,
+                    size: 22,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '今晚能做的一件事',
+                          style: TextStyle(
+                            fontSize: 11,
+                            color: cs.onPrimaryContainer.withValues(alpha: 0.7),
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          card.oneAction,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            height: 1.5,
+                            color: cs.onPrimaryContainer,
+                            decoration: card.actionDone
+                                ? TextDecoration.lineThrough
+                                : null,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ],
       ),
     );
   }
+
+  Widget _section(BuildContext context, String title) => Text(
+        title,
+        style: const TextStyle(fontWeight: FontWeight.w600),
+      );
 }
 
 class _ErrorBox extends StatelessWidget {
@@ -459,23 +590,23 @@ class _ErrorBox extends StatelessWidget {
   const _ErrorBox({required this.message});
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     return Container(
       margin: const EdgeInsets.only(top: 8),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: Colors.red.shade50,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.red.shade200),
+        color: cs.errorContainer,
+        borderRadius: BorderRadius.circular(kRadiusBubble),
       ),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Icon(Icons.error_outline, color: Colors.red, size: 20),
+          Icon(Icons.error_outline, color: cs.onErrorContainer, size: 20),
           const SizedBox(width: 8),
           Expanded(
             child: Text(
               message,
-              style: const TextStyle(color: Colors.red, fontSize: 13),
+              style: TextStyle(color: cs.onErrorContainer, fontSize: 13),
             ),
           ),
         ],
